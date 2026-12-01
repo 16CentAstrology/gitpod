@@ -2,13 +2,12 @@
 # Licensed under the GNU Affero General Public License (AGPL).
 # See License.AGPL.txt in the project root for license information.
 
-FROM alpine:3.16
-COPY --from=alpine/helm:3.8.0 /usr/bin/helm /usr/bin/helm
-RUN apk add --no-cache bash curl jq openssh-keygen yq  \
-    && curl -L "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" -o /usr/local/bin/kubectl \
-    && chmod +x /usr/local/bin/kubectl
+FROM cgr.dev/chainguard/helm:latest@sha256:26415d7c0a0468497d84914bcb0bfc01b217a920228f481b80d91ff9144b2a1c
+
 COPY install-installer--app/installer install-installer--app/provenance-bundle.jsonl /app/
+
 COPY dev-gpctl--app/gpctl /app/
-COPY scripts/*.sh /app/scripts/
+
 ENTRYPOINT [ "/app/installer" ]
+
 CMD [ "help" ]

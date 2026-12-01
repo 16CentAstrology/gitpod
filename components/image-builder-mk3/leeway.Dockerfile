@@ -2,10 +2,10 @@
 # Licensed under the GNU Affero General Public License (AGPL).
 # See License.AGPL.txt in the project root for license information.
 
-FROM alpine:3.16
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7
 
 # Ensure latest packages are present, like security updates.
-RUN  apk upgrade --no-cache \
+RUN apk upgrade --no-cache \
   && apk add --no-cache git bash ca-certificates
 
 COPY components-image-builder-mk3--app/image-builder /app/
