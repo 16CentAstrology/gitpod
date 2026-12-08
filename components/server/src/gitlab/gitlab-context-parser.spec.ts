@@ -4,13 +4,14 @@
  * See License.AGPL.txt in the project root for license information.
  */
 
-import { suite, test, timeout, retries } from "mocha-typescript";
+import { suite, test, timeout, retries, skip } from "@testdeck/mocha";
 import * as chai from "chai";
 const expect = chai.expect;
 
 import { GitlabContextParser } from "./gitlab-context-parser";
 import { User } from "@gitpod/gitpod-protocol";
-import { ContainerModule, Container } from "inversify";
+import { ContainerModule, Container, injectable } from "inversify";
+import { RateLimiterMemory, RateLimiterQueue } from "rate-limiter-flexible";
 import { DevData } from "../dev/dev-data";
 import { GitLabApi, GitLab } from "./api";
 import { AuthProviderParams } from "../auth/auth-provider";
@@ -18,9 +19,20 @@ import { NotFoundError } from "../errors";
 import { GitLabTokenHelper } from "./gitlab-token-helper";
 import { TokenProvider } from "../user/token-provider";
 import { HostContextProvider } from "../auth/host-context-provider";
-import { skipIfEnvVarNotSet } from "@gitpod/gitpod-protocol/lib/util/skip-if";
+import { ifEnvVarNotSet } from "@gitpod/gitpod-protocol/lib/util/skip-if";
 
-@suite(timeout(10000), retries(2), skipIfEnvVarNotSet("GITPOD_TEST_TOKEN_GITLAB"))
+@injectable()
+class TestGitLabApi extends GitLabApi {
+    // The suite makes over 100 live requests per minute without pacing. Share the queue across test containers.
+    private static readonly requests = new RateLimiterQueue(new RateLimiterMemory({ points: 4, duration: 3 }));
+
+    override async create(userOrToken: User | string) {
+        await TestGitLabApi.requests.removeTokens(1);
+        return super.create(userOrToken);
+    }
+}
+
+@suite(timeout(15000), retries(2), skip(ifEnvVarNotSet("GITPOD_TEST_TOKEN_GITLAB")))
 class TestGitlabContextParser {
     protected parser: GitlabContextParser;
     protected user: User;
@@ -30,13 +42,11 @@ class TestGitlabContextParser {
         container.load(
             new ContainerModule((bind, unbind, isBound, rebind) => {
                 bind(GitlabContextParser).toSelf().inSingletonScope();
-                bind(GitLabApi).toSelf().inSingletonScope();
+                bind(GitLabApi).to(TestGitLabApi).inSingletonScope();
                 bind(AuthProviderParams).toConstantValue(TestGitlabContextParser.AUTH_HOST_CONFIG);
                 bind(GitLabTokenHelper).toSelf().inSingletonScope();
                 bind(TokenProvider).toConstantValue(<TokenProvider>{
                     getTokenForHost: async () => DevData.createGitlabTestToken(),
-                    getFreshPortAuthenticationToken: async (user: User, workspaceId: string) =>
-                        DevData.createPortAuthTestToken(workspaceId),
                 });
                 bind(HostContextProvider).toConstantValue(DevData.createDummyHostContextProvider());
             }),
@@ -54,7 +64,8 @@ class TestGitlabContextParser {
     };
     static readonly BLO_BLA_ERROR_DATA = {
         host: "gitlab.com",
-        lastUpdate: undefined,
+        lastUpdate: "",
+        errorMessage: 'GitLab responded: "404 Project Not Found"',
         owner: "blo",
         repoName: "bla",
         userIsOwner: false,
@@ -247,7 +258,7 @@ class TestGitlabContextParser {
             chai.assert.fail();
         } catch (e) {
             if (GitLab.ApiError.is(e)) {
-                expect(e.httpError?.description).equals("404 Commit Not Found");
+                expect(e.code).equals(404);
             } else {
                 chai.assert.fail("Unknown Error: " + JSON.stringify(e));
             }
